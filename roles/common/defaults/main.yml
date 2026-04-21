@@ -1,0 +1,6 @@
+---
+# Populated dynamically from GCP metadata
+gcp_project_id: ""
+cloud_zone: ""
+instance_name: ""
+elasticsearch_role: ""

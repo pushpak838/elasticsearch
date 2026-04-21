@@ -1,0 +1,12 @@
+---
+- name: Install base packages
+  ansible.builtin.import_tasks: packages.yml
+  tags: always
+
+- name: Fetch GCP metadata
+  ansible.builtin.import_tasks: gcp_metadata.yml
+  tags: always
+
+#- name: Apply system settings
+#  ansible.builtin.import_tasks: system.yml
+#  tags: always

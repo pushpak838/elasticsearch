@@ -1,0 +1,11 @@
+---
+- name: Install and configure Elasticsearch
+  hosts: all
+  become: true
+  serial: "{{ concurrency | default(1) }}"
+ 
+  roles:
+    - role: common
+      tags: common
+    - role: elasticsearch
+      tags: elasticsearch

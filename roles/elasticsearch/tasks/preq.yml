@@ -1,0 +1,70 @@
+---
+# prerequisites - runs on every node before elasticsearch setup
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install base packages
+  ansible.builtin.package:
+    name:
+      - curl
+      - gpg
+      - wget
+      - jq
+    state: present
+
+- name: Fetch GCP instance name from metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/name
+  register: gcp_instance_name
+  changed_when: false
+
+- name: Set instance name fact
+  ansible.builtin.set_fact:
+    instance_name: "{{ gcp_instance_name.stdout }}"
+
+- name: Fetch GCP zone from metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/zone
+  register: gcp_zone_raw
+  changed_when: false
+
+- name: Set zone fact
+  ansible.builtin.set_fact:
+    cloud_zone: "{{ gcp_zone_raw.stdout.split('/')[-1] }}"
+
+- name: Fetch GCP project ID from metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/project/project-id
+  register: gcp_project_raw
+  changed_when: false
+
+- name: Set project ID fact
+  ansible.builtin.set_fact:
+    gcp_project_id: "{{ gcp_project_raw.stdout }}"
+
+- name: Fetch instance labels from GCP
+  ansible.builtin.command: >
+    gcloud compute instances describe "{{ instance_name }}"
+    --zone="{{ cloud_zone }}"
+    --format=json
+  register: instance_info_raw
+  changed_when: false
+
+- name: Set instance labels fact
+  ansible.builtin.set_fact:
+    instance_labels: "{{ instance_info_raw.stdout | from_json }}"
+
+- name: Set elasticsearch role from GCP instance label
+  ansible.builtin.set_fact:
+    elasticsearch_role: "{{ instance_labels.labels['role'] }}"
+
+- name: Print detected role
+  ansible.builtin.debug:
+    msg: "Detected node role: {{ elasticsearch_role }}"
+

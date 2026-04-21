@@ -1,0 +1,44 @@
+# Managed by Ansible - do not edit manually
+# Node role: {{ elasticsearch_role }}
+# Generated: {{ ansible_date_time.iso8601 }}
+
+# Cluster
+cluster.name: {{ elasticsearch_cluster_name }}
+
+# Node
+node.name: {{ instance_name }}
+{% if elasticsearch_role == 'master' %}
+node.roles: [master]
+{% else %}
+node.roles: [data, ingest]
+{% endif %}
+
+# Paths
+path.data: /var/lib/elasticsearch
+path.logs: /var/log/elasticsearch
+
+# Network
+network.host: 0.0.0.0
+http.port: 9200
+transport.port: 9300
+
+# Discovery
+{% if elasticsearch_role == 'master' %}
+# Master node points to itself for discovery
+discovery.seed_hosts:
+  - {{ elasticsearch_master_ip }}
+cluster.initial_master_nodes:
+  - {{ elasticsearch_master_node_name }}
+{% else %}
+# Data node points to master for discovery
+discovery.seed_hosts:
+  - {{ elasticsearch_master_ip }}
+cluster.initial_master_nodes:
+  - {{ elasticsearch_master_node_name }}
+{% endif %}
+
+# Security (disabled - enable and configure SSL for production)
+xpack.security.enabled: false
+
+# Performance
+indices.query.bool.max_clause_count: 4096

@@ -1,0 +1,24 @@
+---
+- name: Disable swap
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Set vm.max_map_count
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "262144"
+    state: present
+    reload: true
+    sysctl_file: /etc/sysctl.conf
+
+- name: Configure system limits for elasticsearch
+  ansible.builtin.blockinfile:
+    path: /etc/security/limits.conf
+    marker: "# {mark} ANSIBLE MANAGED - elasticsearch limits"
+    block: |
+      elasticsearch soft nofile 65535
+      elasticsearch hard nofile 65535
+      elasticsearch soft nproc 4096
+      elasticsearch hard nproc 4096
+      elasticsearch soft memlock unlimited
+      elasticsearch hard memlock unlimited

@@ -1,0 +1,124 @@
+---
+# Configure Elasticsearch - dynamic config based on node role
+
+- name: Query GCP for master node info
+  ansible.builtin.command: >
+    gcloud compute instances list
+    --filter="labels.role=master AND labels.service={{ elasticsearch_cluster_name }} AND status=RUNNING"
+    --format="json(name,networkInterfaces[0].networkIP)"
+    --project="{{ gcp_project_id }}"
+  register: master_info_raw
+  changed_when: false
+
+- name: Parse master node info
+  ansible.builtin.set_fact:
+    master_nodes: "{{ master_info_raw.stdout | from_json }}"
+
+- name: Fail if no master node found
+  ansible.builtin.fail:
+    msg: >
+      No running master node found in GCP with labels role=master and
+      service={{ elasticsearch_cluster_name }}. Please ensure master VM is
+      running and has correct labels before running on data nodes.
+  when: master_nodes | length == 0
+
+- name: Set master IP and name facts
+  ansible.builtin.set_fact:
+    elasticsearch_master_ip: "{{ master_nodes[0].networkInterfaces[0].networkIP }}"
+    elasticsearch_master_node_name: "{{ master_nodes[0].name }}"
+
+- name: Print master node details
+  ansible.builtin.debug:
+    msg: "Master node: {{ elasticsearch_master_node_name }} at {{ elasticsearch_master_ip }}"
+
+- name: Auto-calculate heap size as 50% of total RAM
+  ansible.builtin.set_fact:
+    elasticsearch_heap_size: "{{ [(ansible_memtotal_mb * 0.5) | int, 31744] | min }}m"
+  when: elasticsearch_heap_size == ""
+
+- name: Print heap size
+  ansible.builtin.debug:
+    msg: "Setting heap size to: {{ elasticsearch_heap_size }}"
+
+- name: Ensure elasticsearch certs directory exists
+  ansible.builtin.file:
+    path: /etc/elasticsearch/certs
+    state: directory
+    owner: root
+    group: elasticsearch
+    mode: "0750"
+
+# Remove auto-configured SSL keystore entries that cause startup failures
+# These are added by default during install but conflict when ssl is disabled
+- name: Check current keystore entries
+  ansible.builtin.command: /usr/share/elasticsearch/bin/elasticsearch-keystore list
+  register: keystore_entries
+  changed_when: false
+  failed_when: false
+
+- name: Remove SSL keystore entries that conflict with disabled SSL
+  ansible.builtin.command: >
+    /usr/share/elasticsearch/bin/elasticsearch-keystore remove {{ item }}
+  loop:
+    - xpack.security.transport.ssl.keystore.secure_password
+    - xpack.security.transport.ssl.truststore.secure_password
+    - xpack.security.http.ssl.keystore.secure_password
+  when: item in keystore_entries.stdout
+  changed_when: true
+
+- name: Deploy elasticsearch.yml from template
+  ansible.builtin.template:
+    src: elasticsearch.yml.j2
+    dest: /etc/elasticsearch/elasticsearch.yml
+    owner: root
+    group: elasticsearch
+    mode: "0660"
+  notify: Restart elasticsearch
+
+- name: Deploy JVM heap options
+  ansible.builtin.template:
+    src: jvm_heap.options.j2
+    dest: /etc/elasticsearch/jvm.options.d/heap.options
+    owner: root
+    group: elasticsearch
+    mode: "0660"
+  notify: Restart elasticsearch
+
+- name: Set vm.max_map_count for Elasticsearch
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "262144"
+    state: present
+    reload: true
+    sysctl_file: /etc/sysctl.conf
+
+- name: Disable swap
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Configure system limits for elasticsearch
+  ansible.builtin.blockinfile:
+    path: /etc/security/limits.conf
+    marker: "# {mark} ANSIBLE MANAGED - elasticsearch limits"
+    block: |
+      elasticsearch soft nofile 65535
+      elasticsearch hard nofile 65535
+      elasticsearch soft nproc 4096
+      elasticsearch hard nproc 4096
+      elasticsearch soft memlock unlimited
+      elasticsearch hard memlock unlimited
+
+# Only run repurpose tool if node role changed (e.g. was data, now master)
+# This cleans up leftover shard data from previous role
+- name: Check if node needs repurpose (role mismatch with stored data)
+  ansible.builtin.command: >
+    /usr/share/elasticsearch/bin/elasticsearch-node repurpose --dry-run
+  register: repurpose_check
+  changed_when: false
+  failed_when: false
+
+- name: Run repurpose tool if needed
+  ansible.builtin.command: >
+    /usr/share/elasticsearch/bin/elasticsearch-node repurpose
+  when: repurpose_check.rc != 0
+  changed_when: true

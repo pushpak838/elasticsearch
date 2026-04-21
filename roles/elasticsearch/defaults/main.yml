@@ -1,0 +1,21 @@
+---
+# Cluster name - must be same on all nodes
+elasticsearch_cluster_name: production-cluster
+ 
+# Elasticsearch version
+elasticsearch_repo: 8.x
+ 
+# Node role - populated dynamically from GCP instance labels (master or data)
+elasticsearch_role: ""
+ 
+# Heap size - set to 50% of RAM, never exceed 31g
+# Leave empty to auto-calculate as 50% of total RAM
+elasticsearch_heap_size: ""
+ 
+# Master node internal IP - used in discovery.seed_hosts
+# Leave empty to auto-detect from GCP metadata
+elasticsearch_master_ip: ""
+ 
+# Master node name - used in cluster.initial_master_nodes
+# Leave empty to auto-detect from GCP metadata
+elasticsearch_master_node_name: ""

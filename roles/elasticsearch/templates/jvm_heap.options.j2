@@ -1,0 +1,5 @@
+# Managed by Ansible - do not edit manually
+# Heap size: 50% of available RAM (max 31GB)
+# Current setting: {{ elasticsearch_heap_size }}
+-Xms{{ elasticsearch_heap_size }}
+-Xmx{{ elasticsearch_heap_size }}
