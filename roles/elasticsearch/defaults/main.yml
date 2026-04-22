@@ -4,6 +4,7 @@ elasticsearch_cluster_name: production-cluster
  
 # Elasticsearch version
 elasticsearch_repo: 8.x
+elasticsearch_version: 8.4.3 
  
 # Node role - populated dynamically from GCP instance labels (master or data)
 elasticsearch_role: ""

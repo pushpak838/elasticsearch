@@ -1,11 +1,25 @@
 ---
-- name: Install and configure Elasticsearch
-  hosts: all
+- name: Setup ansible master
+  hosts: localhost
   become: true
-  serial: "{{ concurrency | default(1) }}"
- 
+  connection: local
+  vars:
+    setup_ansible_master: true
   roles:
     - role: common
-      tags: common
+
+# Play 1 - master first
+- name: Install Elasticsearch on master
+  hosts: master
+  serial: 1
+  roles:
+    - role: common
     - role: elasticsearch
-      tags: elasticsearch
+
+# Play 2 - data nodes after master is ready
+- name: Install Elasticsearch on data nodes
+  hosts: data
+  roles:
+    - role: common
+    - role: elasticsearch
+

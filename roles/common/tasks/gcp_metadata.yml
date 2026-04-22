@@ -1,48 +1,121 @@
 ---
-- name: Fetch instance name from GCP metadata
-  ansible.builtin.shell: |
-    curl -s -H 'Metadata-Flavor: Google' \
-    http://metadata.google.internal/computeMetadata/v1/instance/name
-  register: gcp_instance_name
-  changed_when: false
+#- name: Fetch instance name from GCP metadata
+#  ansible.builtin.shell: |
+#    curl -s -H 'Metadata-Flavor: Google' \
+#    http://metadata.google.internal/computeMetadata/v1/instance/name
+#  register: gcp_instance_name
+#  changed_when: false
 
-- name: Set instance name fact
-  ansible.builtin.set_fact:
-    instance_name: "{{ gcp_instance_name.stdout }}"
+#- name: Set instance name fact
+#  ansible.builtin.set_fact:
+#    instance_name: "{{ gcp_instance_name.stdout }}"
 
-- name: Fetch zone from GCP metadata
-  ansible.builtin.shell: |
-    curl -s -H 'Metadata-Flavor: Google' \
-    http://metadata.google.internal/computeMetadata/v1/instance/zone
-  register: gcp_zone_raw
-  changed_when: false
+- name: Setup facts for gcp
+  block:
+  - name: Fetch gce zone
+    shell: "curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/zone"
+    register: instance_zone
+    tags: always
 
-- name: Set zone fact
-  ansible.builtin.set_fact:
-    cloud_zone: "{{ gcp_zone_raw.stdout.split('/')[-1] }}"
+  - name: Set zone fact
+    set_fact:
+      cloud_zone: "{{ instance_zone.stdout.split('/')[-1] }}"
+    tags: always
 
-- name: Fetch project ID from GCP metadata
-  ansible.builtin.shell: |
-    curl -s -H 'Metadata-Flavor: Google' \
-    http://metadata.google.internal/computeMetadata/v1/project/project-id
-  register: gcp_project_raw
-  changed_when: false
+  - name: Print gce zone
+    debug:
+      var: cloud_zone
+    when:
+      - debug
 
-- name: Set project ID fact
-  ansible.builtin.set_fact:
-    gcp_project_id: "{{ gcp_project_raw.stdout }}"
+  - name: Fetch gcp project id
+    shell: "curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id"
+    register: project_id
+    tags: always
 
-- name: Fetch instance labels from GCP
-  ansible.builtin.command: >
-    gcloud compute instances describe "{{ instance_name }}"
-    --zone="{{ cloud_zone }}"
-    --format=json
-  register: instance_info_raw
-  changed_when: false
+  - name: Set project id fact
+    set_fact:
+      gcp_project_id: "{{ project_id.stdout.split('/')[-1] }}"
+    tags: always
 
-- name: Set instance labels fact
-  ansible.builtin.set_fact:
-    instance_labels: "{{ instance_info_raw.stdout | from_json }}"
+  - name: Create gcloud config directory
+    ansible.builtin.file:
+      path: /root/.config/gcloud/configurations
+      state: directory
+
+  - name: Configure gcloud with project and zone
+    ansible.builtin.copy:
+      dest: /root/.config/gcloud/configurations/config_default
+      content: |
+        [core]
+        project = {{ gcp_project_id }}
+        zone = {{ cloud_zone }}
+
+  - name: Fetch gcp service account
+    shell: "curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email"
+    register: service_account
+    tags: always
+
+  - name: Set service account email fact
+    set_fact:
+      gcp_service_account: "{{ service_account.stdout }}"
+    tags: always
+
+  - name: Print project id
+    debug:
+      var: gcp_project_id
+    when:
+      - debug
+
+  - name: Fetch hostname using metadata API
+    shell: "curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/name"
+    register: hostname
+    tags: always
+
+  - name: Set hostname fact
+    set_fact:
+      instance_hostname: "{{ hostname.stdout }}"
+    tags: always
+
+  - name: Print instance hostname
+    debug:
+      var: instance_hostname
+    when:
+      - debug
+
+- name: Register gce instance info
+  google.cloud.gcp_compute_instance_info:
+    zone: "{{ cloud_zone }}"
+    filters:
+      - "name = {{ instance_hostname }}"
+    project: "{{ gcp_project_id }}"
+    auth_kind: machineaccount
+    service_account_email: "{{ gcp_service_account }}"
+  register: gce_instance_info
+
+- name: Print instance info
+  ansible.builtin.debug:
+    msg: "instance_info: {{ gce_instance_info }}"
+  when:
+    - debug
+
+- name: Fetch instance labels
+  command: gcloud compute instances describe "{{ instance_hostname }}" --zone "{{ cloud_zone }}" --format=json
+  register: labels
+  tags: always
+
+- name: Set fact for Instance Labels
+  set_fact:
+    instance_labels: "{{ labels.stdout | from_json }}"
+  when:
+    - labels.rc == 0
+  tags: always
+
+- name: Print instance labels
+  debug:
+    msg: "Instance labels: {{ instance_labels.labels }}"
+  when:
+    - debug
 
 - name: Set elasticsearch role from GCP label
   ansible.builtin.set_fact:

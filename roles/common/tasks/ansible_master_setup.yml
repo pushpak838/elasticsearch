@@ -1,0 +1,32 @@
+---
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install ansible
+  ansible.builtin.package:
+    name:
+      - ansible
+      - python3
+      - python3-pip
+      - libyaml-dev
+      - jq
+    state: present
+
+- name: Install python libraries for ansible master
+  ansible.builtin.pip:
+    name:
+      - google-auth
+      - requests
+    executable: pip3
+
+- name: Install google.cloud collection
+  ansible.builtin.command:
+    cmd: ansible-galaxy collection install google.cloud
+  changed_when: true
+
+- name: Install ansible.posix collection
+  ansible.builtin.command:
+    cmd: ansible-galaxy collection install ansible.posix
+  changed_when: true

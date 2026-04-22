@@ -7,9 +7,17 @@
 - name: Install base packages
   ansible.builtin.package:
     name:
+      - python3
+      - python3-pip
       - curl
       - gpg
       - wget
       - jq
-      - python3-pip
     state: present
+
+- name: Install python libraries for GCP
+  ansible.builtin.pip:
+    name:
+      - google-auth
+      - requests
+    executable: pip3

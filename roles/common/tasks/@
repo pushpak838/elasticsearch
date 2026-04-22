@@ -1,0 +1,56 @@
+---
+- name: Fetch instance name from GCP metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/name
+  register: gcp_instance_name
+  changed_when: false
+
+- name: Set instance name fact
+  ansible.builtin.set_fact:
+    instance_name: "{{ gcp_instance_name.stdout }}"
+
+- name: Fetch zone from GCP metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/zone
+  register: gcp_zone_raw
+  changed_when: false
+
+- name: Set zone fact
+  ansible.builtin.set_fact:
+    cloud_zone: "{{ gcp_zone_raw.stdout.split('/')[-1] }}"
+
+- name: Fetch project ID from GCP metadata
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/project/project-id
+  register: gcp_project_raw
+  changed_when: false
+
+- name: Set project ID fact
+  ansible.builtin.set_fact:
+    gcp_project_id: "{{ gcp_project_raw.stdout }}"
+
+- name: Fetch instance labels from GCP
+  ansible.builtin.shell: |
+    curl -s -H 'Metadata-Flavor: Google' \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/?recursive=true"
+  register: instance_info_raw
+  changed_when: false
+
+- name: Set instance labels fact
+  ansible.builtin.set_fact:
+    instance_labels: "{{ instance_info_raw.stdout | from_json }}"
+
+- name: Set elasticsearch role from GCP label
+  ansible.builtin.set_fact:
+    elasticsearch_role: "{{ instance_labels.labels['role'] }}"
+
+- name: Print detected metadata
+  ansible.builtin.debug:
+    msg:
+      - "Instance : {{ instance_name }}"
+      - "Zone     : {{ cloud_zone }}"
+      - "Project  : {{ gcp_project_id }}"
+      - "Role     : {{ elasticsearch_role }}"

@@ -1,12 +1,12 @@
 ---
+- name: Setup ansible master
+  ansible.builtin.import_tasks: ansible_master_setup.yml
+  when: setup_ansible_master | default(false)
+
 - name: Install base packages
   ansible.builtin.import_tasks: packages.yml
-  tags: always
+  when: not (setup_ansible_master | default(false))
 
 - name: Fetch GCP metadata
   ansible.builtin.import_tasks: gcp_metadata.yml
-  tags: always
-
-#- name: Apply system settings
-#  ansible.builtin.import_tasks: system.yml
-#  tags: always
+  when: not (setup_ansible_master | default(false))

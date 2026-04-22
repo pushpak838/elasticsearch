@@ -6,7 +6,7 @@
 cluster.name: {{ elasticsearch_cluster_name }}
 
 # Node
-node.name: {{ instance_name }}
+node.name: {{ ansible_hostname }}
 {% if elasticsearch_role == 'master' %}
 node.roles: [master]
 {% else %}

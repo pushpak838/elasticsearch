@@ -25,7 +25,7 @@
 
 - name: Install Elasticsearch
   ansible.builtin.package:
-    name: elasticsearch
+    name: "elasticsearch={{ elasticsearch_version }}"
     state: present
   register: elasticsearch_installed
 

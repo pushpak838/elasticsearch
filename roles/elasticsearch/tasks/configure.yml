@@ -110,15 +110,33 @@
 
 # Only run repurpose tool if node role changed (e.g. was data, now master)
 # This cleans up leftover shard data from previous role
-- name: Check if node needs repurpose (role mismatch with stored data)
-  ansible.builtin.command: >
-    /usr/share/elasticsearch/bin/elasticsearch-node repurpose --dry-run
-  register: repurpose_check
-  changed_when: false
-  failed_when: false
+#- name: Check if node needs repurpose (role mismatch with stored data)
+#  ansible.builtin.command: >
+#    /usr/share/elasticsearch/bin/elasticsearch-node repurpose --dry-run
+#  register: repurpose_check
+#  changed_when: false
+#  failed_when: false
 
-- name: Run repurpose tool if needed
-  ansible.builtin.command: >
-    /usr/share/elasticsearch/bin/elasticsearch-node repurpose
-  when: repurpose_check.rc != 0
-  changed_when: true
+      #- name: Run repurpose tool if needed
+      #ansible.builtin.command: >
+      #/usr/share/elasticsearch/bin/elasticsearch-node repurpose
+      #when: repurpose_check.rc != 0
+      #changed_when: true
+
+- name: Fix elasticsearch data directory permissions
+  ansible.builtin.file:
+    path: /var/lib/elasticsearch
+    state: directory
+    owner: elasticsearch
+    group: elasticsearch
+    recurse: true
+    mode: "0755"
+
+- name: Fix elasticsearch log directory permissions
+  ansible.builtin.file:
+    path: /var/log/elasticsearch
+    state: directory
+    owner: elasticsearch
+    group: elasticsearch
+    recurse: true
+    mode: "0755"
