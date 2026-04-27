@@ -8,9 +8,10 @@
   roles:
     - role: common
 
-# Play 1 - master first
+#Play 1 - master first
 - name: Install Elasticsearch on master
   hosts: master
+  become: true
   serial: 1
   roles:
     - role: common
@@ -19,6 +20,8 @@
 # Play 2 - data nodes after master is ready
 - name: Install Elasticsearch on data nodes
   hosts: data
+  become: true
+  serial: 1
   roles:
     - role: common
     - role: elasticsearch

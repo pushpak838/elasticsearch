@@ -1,9 +1,4 @@
 ---
-
-#- name: Run prerequisites
-#  ansible.builtin.import_tasks: preq.yml
-#  tags: always
-
 - name: Assert role is set correctly
   ansible.builtin.assert:
     that:
@@ -11,24 +6,27 @@
       - elasticsearch_role in ['master', 'data']
     fail_msg: >
       elasticsearch_role must be 'master' or 'data'.
-      Set the 'role' label on your GCP VM to either 'master' or 'data',
-      and also set 'service={{ elasticsearch_cluster_name }}' label.
+      Set the 'role' label on your GCP VM to either 'master' or 'data'.
   tags: always
 
 - name: Install Elasticsearch
   ansible.builtin.import_tasks: install_elastic.yml
-  tags: install
+  when: not (upgrade | bool)
 
 - name: Configure Elasticsearch
   ansible.builtin.import_tasks: configure.yml
-  tags: configure
+  when: not (upgrade | bool)
+
+- name: Upgrade Elasticsearch
+  ansible.builtin.import_tasks: elastic_upgrade.yml
+  when: upgrade | bool
 
 - name: Start Elasticsearch
   ansible.builtin.systemd:
     name: elasticsearch
     state: started
     enabled: true
-  tags: start
+  when: not (upgrade | bool)
 
 - name: Wait for Elasticsearch to be ready
   ansible.builtin.uri:
@@ -40,9 +38,11 @@
   retries: 30
   delay: 10
   until: cluster_health.status == 200
-  tags: start
+  when: not (upgrade | bool)
 
 - name: Print cluster health
   ansible.builtin.debug:
-    msg: "Cluster status: {{ (cluster_health.content | from_json).status }} | Nodes: {{ (cluster_health.content | from_json).number_of_nodes }}"
-  tags: start
+    msg:
+      - "Cluster status : {{ (cluster_health.content | from_json).status }}"
+      - "Nodes          : {{ (cluster_health.content | from_json).number_of_nodes }}"
+  when: not (upgrade | bool)

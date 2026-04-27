@@ -1,0 +1,268 @@
+---
+# MASTER VALIDATION - only runs on data nodes
+# validates master is healthy before upgrading data node
+# Add to gcp_metadata.yml
+- name: Query GCP for master node info
+  ansible.builtin.command: >
+    gcloud compute instances list
+    --filter="labels.role=master AND labels.service={{ elasticsearch_cluster_name }} AND status=RUNNING"
+    --format="json(name,networkInterfaces[0].networkIP)"
+    --project="{{ gcp_project_id }}"
+  register: master_info_raw
+  changed_when: false
+
+- name: Set master IP and name facts
+  ansible.builtin.set_fact:
+    elasticsearch_master_ip: "{{ (master_info_raw.stdout | from_json)[0].networkInterfaces[0].networkIP }}"
+    elasticsearch_master_node_name: "{{ (master_info_raw.stdout | from_json)[0].name }}"
+
+- name: Validate master is healthy before upgrading data node
+  block:
+    - name: Check master version
+      ansible.builtin.uri:
+        url: "http://{{ elasticsearch_master_ip }}:9200"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: master_version_check
+
+    - name: Fail if master not on target version
+      ansible.builtin.fail:
+        msg: >
+          Master NOT on target version {{ elasticsearch_version }}!
+          Current master version: {{ master_version_check.json.version.number }}
+          Upgrade master first before upgrading data nodes!
+      when: master_version_check.json.version.number != elasticsearch_version
+
+    - name: Check master cluster health
+      ansible.builtin.uri:
+        url: "http://{{ elasticsearch_master_ip }}:9200/_cluster/health"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: master_health_check
+
+    - name: Fail if master cluster RED
+      ansible.builtin.fail:
+        msg: >
+          Master cluster is RED!
+          Fix master before upgrading data nodes!
+      when: master_health_check.json.status == 'red'
+
+    - name: Print master validation passed
+      ansible.builtin.debug:
+        msg:
+          - "================================================"
+          - "MASTER VALIDATION PASSED!"
+          - "Master version : {{ master_version_check.json.version.number }}"
+          - "Cluster status : {{ master_health_check.json.status }}"
+          - "Proceeding to upgrade {{ ansible_hostname }}"
+          - "================================================"
+  when: elasticsearch_role == 'data'
+
+# PRE UPGRADE CHECKS
+- name: Check current Elasticsearch version
+  ansible.builtin.uri:
+    url: "http://localhost:9200"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: current_es_info
+  failed_when: false
+
+- name: Fail if Elasticsearch not running
+  ansible.builtin.fail:
+    msg: >
+      Elasticsearch not running on {{ ansible_hostname }}!
+      Start it before upgrading.
+  when: current_es_info.status != 200
+
+- name: Set current version fact
+  ansible.builtin.set_fact:
+    current_version: "{{ current_es_info.json.version.number }}"
+
+- name: Fail if already on target version
+  ansible.builtin.fail:
+    msg: >
+      {{ ansible_hostname }} already on {{ elasticsearch_version }}!
+      No upgrade needed.
+  when: current_version == elasticsearch_version
+
+- name: Check cluster health before upgrade
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_cluster/health"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: pre_upgrade_health
+
+- name: Fail if cluster RED before upgrade
+  ansible.builtin.fail:
+    msg: >
+      Cluster is RED on {{ ansible_hostname }}!
+      Fix cluster health before upgrading.
+  when: pre_upgrade_health.json.status == 'red'
+
+- name: Print pre upgrade info
+  ansible.builtin.debug:
+    msg:
+      - "================================================"
+      - "PRE UPGRADE CHECK"
+      - "Node     : {{ ansible_hostname }}"
+      - "Role     : {{ elasticsearch_role }}"
+      - "Current  : {{ current_version }}"
+      - "Target   : {{ elasticsearch_version }}"
+      - "Status   : {{ pre_upgrade_health.json.status }}"
+      - "================================================"
+
+# DISABLE SHARD ALLOCATION
+- name: Disable shard allocation
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_cluster/settings"
+    method: PUT
+    body_format: json
+    body:
+      persistent:
+        cluster.routing.allocation.enable: "primaries"
+    status_code: 200
+      #when: elasticsearch_role == 'master'
+
+# FLUSH DATA
+- name: Flush synced data
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_flush"
+    method: POST
+    status_code: 200
+  failed_when: false
+
+# STOP
+- name: Stop Elasticsearch
+  ansible.builtin.systemd:
+    name: elasticsearch
+    state: stopped
+
+- name: Wait for Elasticsearch to stop
+  ansible.builtin.wait_for:
+    host: localhost
+    port: 9200
+    state: stopped
+    timeout: 60
+
+# UPGRADE
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Install new Elasticsearch version
+  ansible.builtin.package:
+    name: "elasticsearch={{ elasticsearch_version }}"
+    state: present
+    force: true
+  register: upgrade_result
+
+- name: Fail if upgrade failed
+  ansible.builtin.fail:
+    msg: >
+      Failed to install {{ elasticsearch_version }}
+      on {{ ansible_hostname }}!
+  when: upgrade_result.failed
+
+# START
+- name: Reload systemd after upgrade
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Start Elasticsearch
+  ansible.builtin.systemd:
+    name: elasticsearch
+    state: started
+
+- name: Wait for Elasticsearch port
+  ansible.builtin.wait_for:
+    host: localhost
+    port: 9200
+    delay: 15
+    timeout: 120
+
+- name: Wait for cluster health
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=60s"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: post_upgrade_health
+  retries: 30
+  delay: 10
+  until: post_upgrade_health.status == 200
+
+# POST UPGRADE CHECKS
+- name: Get new version
+  ansible.builtin.uri:
+    url: "http://localhost:9200"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: new_es_info
+
+- name: Fail if version did not change
+  ansible.builtin.fail:
+    msg: >
+      Upgrade failed on {{ ansible_hostname }}!
+      Expected : {{ elasticsearch_version }}
+      Got      : {{ new_es_info.json.version.number }}
+  when: new_es_info.json.version.number != elasticsearch_version
+
+- name: Print upgrade summary
+  ansible.builtin.debug:
+    msg:
+      - "================================================"
+      - "UPGRADE COMPLETE"
+      - "Node        : {{ ansible_hostname }}"
+      - "Old version : {{ current_version }}"
+      - "New version : {{ new_es_info.json.version.number }}"
+      - "Status      : {{ post_upgrade_health.json.status }}"
+      - "Nodes       : {{ post_upgrade_health.json.number_of_nodes }}"
+      - "================================================"
+
+# RE-ENABLE SHARD ALLOCATION
+- name: Re-enable shard allocation
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_cluster/settings"
+    method: PUT
+    body_format: json
+    body:
+      persistent:
+        cluster.routing.allocation.enable: null
+    status_code: 200
+      # when: elasticsearch_role == 'master'
+
+# FINAL CHECK
+- name: Final cluster health check
+  ansible.builtin.uri:
+    url: "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=60s"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: final_health
+  retries: 10
+  delay: 10
+  until: final_health.status == 200
+
+- name: Fail if cluster RED after upgrade
+  ansible.builtin.fail:
+    msg: >
+      CLUSTER RED AFTER UPGRADE on {{ ansible_hostname }}!
+      Manual intervention needed!
+  when: final_health.json.status == 'red'
+
+- name: Print final status
+  ansible.builtin.debug:
+    msg:
+      - "================================================"
+      - "FINAL CLUSTER STATUS"
+      - "Status    : {{ final_health.json.status }}"
+      - "Nodes     : {{ final_health.json.number_of_nodes }}"
+      - "Shards    : {{ final_health.json.active_shards }}"
+      - "Unassigned: {{ final_health.json.unassigned_shards }}"
+      - "================================================"
+

@@ -4,7 +4,7 @@ elasticsearch_cluster_name: production-cluster
  
 # Elasticsearch version
 elasticsearch_repo: 8.x
-elasticsearch_version: 8.4.3 
+elasticsearch_version: 8.5.3 
  
 # Node role - populated dynamically from GCP instance labels (master or data)
 elasticsearch_role: ""
@@ -20,3 +20,6 @@ elasticsearch_master_ip: ""
 # Master node name - used in cluster.initial_master_nodes
 # Leave empty to auto-detect from GCP metadata
 elasticsearch_master_node_name: ""
+
+upgrade: false
+
